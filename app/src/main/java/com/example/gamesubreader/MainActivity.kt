@@ -222,3 +222,34 @@ class MainActivity : AppCompatActivity(), TextToSpeech.OnInitListener {
                 femaleList.any { speaker.contains(it) } -> isFemale = true
             }
             if (cbSkipName.isChecked) {
+                               textToRead = rawText.substring(colonIndex + 1).trim()
+            }
+        }
+
+        if (ttsReady && textToRead.length >= 3) {
+            if (isFemale) {
+                if (femaleVoice != null) tts?.voice = femaleVoice
+                tts?.setPitch(1.05f)
+            } else {
+                if (maleVoice != null && maleVoice != femaleVoice) {
+                    tts?.voice = maleVoice
+                    tts?.setPitch(1.0f)
+                } else {
+                    tts?.setPitch(0.75f)
+                }
+            }
+            tts?.setSpeechRate(currentSpeechRate)
+            tts?.speak(textToRead, TextToSpeech.QUEUE_ADD, null, System.currentTimeMillis().toString())
+        }
+
+        tvLastSpoken.text = textToRead
+    }
+
+    override fun onDestroy() {
+        tts?.stop()
+        tts?.shutdown()
+        tessApi?.recycle()
+        super.onDestroy()
+    }
+}
+ 
