@@ -3,6 +3,7 @@ package com.example.gamesubreader
 import android.Manifest
 import android.content.Context
 import android.content.pm.PackageManager
+import android.graphics.Rect
 import android.os.Bundle
 import android.speech.tts.TextToSpeech
 import android.speech.tts.Voice
@@ -30,6 +31,7 @@ class MainActivity : AppCompatActivity(), TextToSpeech.OnInitListener {
     private var femaleVoice: Voice? = null
     private var maleVoice: Voice? = null
     private var lastSpokenText = ""
+    private var pendingText = ""
     private var lastScanTime = 0L
     private var currentSpeechRate = 1.2f
 
@@ -75,11 +77,7 @@ class MainActivity : AppCompatActivity(), TextToSpeech.OnInitListener {
             }
         })
 
-        try {
-            tts = TextToSpeech(this, this)
-        } catch (e: Exception) {
-            tvLastSpoken.text = "Ошибка TTS: ${e.message}"
-        }
+        tts = TextToSpeech(this, this)
 
         if (ContextCompat.checkSelfPermission(this, Manifest.permission.CAMERA) == PackageManager.PERMISSION_GRANTED) {
             startCamera()
@@ -92,8 +90,6 @@ class MainActivity : AppCompatActivity(), TextToSpeech.OnInitListener {
         super.onRequestPermissionsResult(requestCode, permissions, grantResults)
         if (requestCode == 101 && grantResults.isNotEmpty() && grantResults[0] == PackageManager.PERMISSION_GRANTED) {
             startCamera()
-        } else {
-            tvLastSpoken.text = "Разрешите доступ к камере в настройках телефона"
         }
     }
 
@@ -124,48 +120,55 @@ class MainActivity : AppCompatActivity(), TextToSpeech.OnInitListener {
     private fun startCamera() {
         val cameraProviderFuture = ProcessCameraProvider.getInstance(this)
         cameraProviderFuture.addListener({
-            try {
-                val cameraProvider = cameraProviderFuture.get()
-                val preview = Preview.Builder().build().also {
-                    it.setSurfaceProvider(findViewById<PreviewView>(R.id.viewFinder).surfaceProvider)
-                }
+            val cameraProvider = cameraProviderFuture.get()
+            val preview = Preview.Builder().build().also {
+                it.setSurfaceProvider(findViewById<PreviewView>(R.id.viewFinder).surfaceProvider)
+            }
 
-                val recognizer = TextRecognition.getClient(TextRecognizerOptions.DEFAULT_OPTIONS)
-                val imageAnalyzer = ImageAnalysis.Builder()
-                    .setBackpressureStrategy(ImageAnalysis.STRATEGY_KEEP_ONLY_LATEST)
-                    .build()
+            val recognizer = TextRecognition.getClient(TextRecognizerOptions.DEFAULT_OPTIONS)
+            val imageAnalyzer = ImageAnalysis.Builder()
+                .setBackpressureStrategy(ImageAnalysis.STRATEGY_KEEP_ONLY_LATEST)
+                .build()
 
-                imageAnalyzer.setAnalyzer(Executors.newSingleThreadExecutor()) { imageProxy ->
-                    val now = System.currentTimeMillis()
-                    if (now - lastScanTime > 800) {
-                        val mediaImage = imageProxy.image
-                        if (mediaImage != null) {
-                            val image = InputImage.fromMediaImage(mediaImage, imageProxy.imageInfo.rotationDegrees)
-                            recognizer.process(image)
-                                .addOnSuccessListener { visionText ->
-                                    val rawText = visionText.text.replace("\n", " ").trim()
-                                    if (rawText.length >= 4 && rawText != lastSpokenText) {
+            imageAnalyzer.setAnalyzer(Executors.newSingleThreadExecutor()) { imageProxy ->
+                val now = System.currentTimeMillis()
+                if (now - lastScanTime > 600) {
+                    val mediaImage = imageProxy.image
+                    if (mediaImage != null) {
+                        // Обрезаем кадр: берем только центральную полосу (от 35% до 65% по высоте), чтобы не ловить лишний интерфейс
+                        val w = mediaImage.width
+                        val h = mediaImage.height
+                        imageProxy.setCropRect(Rect(0, (h * 0.35).toInt(), w, (h * 0.65).toInt()))
+
+                        val image = InputImage.fromMediaImage(mediaImage, imageProxy.imageInfo.rotationDegrees)
+                        recognizer.process(image)
+                            .addOnSuccessListener { visionText ->
+                                val rawText = visionText.text.replace("\n", " ").trim()
+                                // Отсеиваем мусор и случайные символы
+                                if (rawText.length >= 5) {
+                                    // Ждем стабилизации фразы (если текст перестал допечатываться по буквам)
+                                    if (rawText == pendingText && rawText != lastSpokenText) {
                                         lastSpokenText = rawText
                                         runOnUiThread { processAndSpeak(rawText) }
+                                    } else {
+                                        pendingText = rawText
                                     }
                                 }
-                                .addOnCompleteListener {
-                                    lastScanTime = System.currentTimeMillis()
-                                    imageProxy.close()
-                                }
-                        } else {
-                            imageProxy.close()
-                        }
+                            }
+                            .addOnCompleteListener {
+                                lastScanTime = System.currentTimeMillis()
+                                imageProxy.close()
+                            }
                     } else {
                         imageProxy.close()
                     }
+                } else {
+                    imageProxy.close()
                 }
-
-                cameraProvider.unbindAll()
-                cameraProvider.bindToLifecycle(this, CameraSelector.DEFAULT_BACK_CAMERA, preview, imageAnalyzer)
-            } catch (e: Exception) {
-                tvLastSpoken.text = "Ошибка камеры: ${e.message}"
             }
+
+            cameraProvider.unbindAll()
+            cameraProvider.bindToLifecycle(this, CameraSelector.DEFAULT_BACK_CAMERA, preview, imageAnalyzer)
         }, ContextCompat.getMainExecutor(this))
     }
 
@@ -188,7 +191,7 @@ class MainActivity : AppCompatActivity(), TextToSpeech.OnInitListener {
             }
         }
 
-        if (ttsReady) {
+        if (ttsReady && textToRead.length >= 3) {
             if (isFemale) {
                 if (femaleVoice != null) tts?.voice = femaleVoice
                 tts?.setPitch(1.05f)
