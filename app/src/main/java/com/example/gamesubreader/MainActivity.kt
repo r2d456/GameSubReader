@@ -3,7 +3,8 @@ package com.example.gamesubreader
 import android.Manifest
 import android.content.Context
 import android.content.pm.PackageManager
-import android.graphics.Rect
+import android.graphics.Bitmap
+import android.graphics.Matrix
 import android.os.Bundle
 import android.speech.tts.TextToSpeech
 import android.speech.tts.Voice
@@ -11,16 +12,16 @@ import android.widget.CheckBox
 import android.widget.EditText
 import android.widget.SeekBar
 import android.widget.TextView
-import androidx.annotation.OptIn
 import androidx.appcompat.app.AppCompatActivity
 import androidx.camera.core.*
 import androidx.camera.lifecycle.ProcessCameraProvider
 import androidx.camera.view.PreviewView
 import androidx.core.app.ActivityCompat
 import androidx.core.content.ContextCompat
-import com.google.mlkit.vision.common.InputImage
-import com.google.mlkit.vision.text.TextRecognition
-import com.google.mlkit.vision.text.latin.TextRecognizerOptions
+import com.googlecode.tesseract.android.TessBaseAPI
+import java.io.File
+import java.io.FileOutputStream
+import java.net.URL
 import java.util.Locale
 import java.util.concurrent.Executors
 
@@ -28,6 +29,9 @@ class MainActivity : AppCompatActivity(), TextToSpeech.OnInitListener {
 
     private var tts: TextToSpeech? = null
     private var ttsReady = false
+    private var tessApi: TessBaseAPI? = null
+    private var tessReady = false
+
     private var femaleVoice: Voice? = null
     private var maleVoice: Voice? = null
     private var lastSpokenText = ""
@@ -41,6 +45,8 @@ class MainActivity : AppCompatActivity(), TextToSpeech.OnInitListener {
     private lateinit var tvSpeedLabel: TextView
     private lateinit var sbSpeechRate: SeekBar
     private lateinit var tvLastSpoken: TextView
+
+    private val ocrExecutor = Executors.newSingleThreadExecutor()
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -78,11 +84,43 @@ class MainActivity : AppCompatActivity(), TextToSpeech.OnInitListener {
         })
 
         tts = TextToSpeech(this, this)
+        initRussianTesseract()
 
         if (ContextCompat.checkSelfPermission(this, Manifest.permission.CAMERA) == PackageManager.PERMISSION_GRANTED) {
             startCamera()
         } else {
             ActivityCompat.requestPermissions(this, arrayOf(Manifest.permission.CAMERA), 101)
+        }
+    }
+
+    private fun initRussianTesseract() {
+        ocrExecutor.execute {
+            try {
+                val tessDir = File(filesDir, "tessdata")
+                if (!tessDir.exists()) tessDir.mkdirs()
+                val rusFile = File(tessDir, "rus.traineddata")
+
+                if (!rusFile.exists() || rusFile.length() < 1000000L) {
+                    runOnUiThread { tvLastSpoken.text = "Загрузка русского словаря (1 раз)..." }
+                    val urlStr = "https://raw.githubusercontent.com/tesseract-ocr/tessdata_fast/main/rus.traineddata"
+                    URL(urlStr).openStream().use { input ->
+                        FileOutputStream(rusFile).use { output ->
+                            input.copyTo(output)
+                        }
+                    }
+                }
+
+                val api = TessBaseAPI()
+                if (api.init(filesDir.absolutePath, "rus")) {
+                    tessApi = api
+                    tessReady = true
+                    runOnUiThread { tvLastSpoken.text = "Готово! Наведите рамку на субтитры" }
+                } else {
+                    runOnUiThread { tvLastSpoken.text = "Ошибка запуска русского OCR" }
+                }
+            } catch (e: Exception) {
+                runOnUiThread { tvLastSpoken.text = "Ошибка загрузки словаря: ${e.message}" }
+            }
         }
     }
 
@@ -116,7 +154,6 @@ class MainActivity : AppCompatActivity(), TextToSpeech.OnInitListener {
         }
     }
 
-    @OptIn(ExperimentalGetImage::class)
     private fun startCamera() {
         val cameraProviderFuture = ProcessCameraProvider.getInstance(this)
         cameraProviderFuture.addListener({
@@ -125,41 +162,39 @@ class MainActivity : AppCompatActivity(), TextToSpeech.OnInitListener {
                 it.setSurfaceProvider(findViewById<PreviewView>(R.id.viewFinder).surfaceProvider)
             }
 
-            val recognizer = TextRecognition.getClient(TextRecognizerOptions.DEFAULT_OPTIONS)
             val imageAnalyzer = ImageAnalysis.Builder()
                 .setBackpressureStrategy(ImageAnalysis.STRATEGY_KEEP_ONLY_LATEST)
                 .build()
 
-            imageAnalyzer.setAnalyzer(Executors.newSingleThreadExecutor()) { imageProxy ->
+            imageAnalyzer.setAnalyzer(ocrExecutor) { imageProxy ->
                 val now = System.currentTimeMillis()
-                if (now - lastScanTime > 600) {
-                    val mediaImage = imageProxy.image
-                    if (mediaImage != null) {
-                        // Обрезаем кадр: берем только центральную полосу (от 35% до 65% по высоте), чтобы не ловить лишний интерфейс
-                        val w = mediaImage.width
-                        val h = mediaImage.height
-                        imageProxy.setCropRect(Rect(0, (h * 0.35).toInt(), w, (h * 0.65).toInt()))
+                if (tessReady && now - lastScanTime > 700) {
+                    try {
+                        val fullBitmap = imageProxy.toBitmap()
+                        val matrix = Matrix().apply { postRotate(imageProxy.imageInfo.rotationDegrees.toFloat()) }
+                        val rotated = Bitmap.createBitmap(fullBitmap, 0, 0, fullBitmap.width, fullBitmap.height, matrix, true)
 
-                        val image = InputImage.fromMediaImage(mediaImage, imageProxy.imageInfo.rotationDegrees)
-                        recognizer.process(image)
-                            .addOnSuccessListener { visionText ->
-                                val rawText = visionText.text.replace("\n", " ").trim()
-                                // Отсеиваем мусор и случайные символы
-                                if (rawText.length >= 5) {
-                                    // Ждем стабилизации фразы (если текст перестал допечатываться по буквам)
-                                    if (rawText == pendingText && rawText != lastSpokenText) {
-                                        lastSpokenText = rawText
-                                        runOnUiThread { processAndSpeak(rawText) }
-                                    } else {
-                                        pendingText = rawText
-                                    }
-                                }
+                        val cropY = (rotated.height * 0.38).toInt()
+                        val cropH = (rotated.height * 0.24).toInt().coerceAtLeast(10)
+                        val cropped = Bitmap.createBitmap(rotated, 0, cropY, rotated.width, cropH)
+
+                        tessApi?.setImage(cropped)
+                        val raw = tessApi?.utF8Text ?: ""
+                        val cleanText = raw.replace(Regex("[^а-яА-ЯёЁ0-9\\s.,!?:-]"), " ")
+                            .replace(Regex("\\s+"), " ")
+                            .trim()
+
+                        if (cleanText.length >= 4) {
+                            if (cleanText == pendingText && cleanText != lastSpokenText) {
+                                lastSpokenText = cleanText
+                                runOnUiThread { processAndSpeak(cleanText) }
+                            } else {
+                                pendingText = cleanText
                             }
-                            .addOnCompleteListener {
-                                lastScanTime = System.currentTimeMillis()
-                                imageProxy.close()
-                            }
-                    } else {
+                        }
+                    } catch (_: Exception) {
+                    } finally {
+                        lastScanTime = System.currentTimeMillis()
                         imageProxy.close()
                     }
                 } else {
@@ -187,32 +222,3 @@ class MainActivity : AppCompatActivity(), TextToSpeech.OnInitListener {
                 femaleList.any { speaker.contains(it) } -> isFemale = true
             }
             if (cbSkipName.isChecked) {
-                textToRead = rawText.substring(colonIndex + 1).trim()
-            }
-        }
-
-        if (ttsReady && textToRead.length >= 3) {
-            if (isFemale) {
-                if (femaleVoice != null) tts?.voice = femaleVoice
-                tts?.setPitch(1.05f)
-            } else {
-                if (maleVoice != null && maleVoice != femaleVoice) {
-                    tts?.voice = maleVoice
-                    tts?.setPitch(1.0f)
-                } else {
-                    tts?.setPitch(0.75f)
-                }
-            }
-            tts?.setSpeechRate(currentSpeechRate)
-            tts?.speak(textToRead, TextToSpeech.QUEUE_ADD, null, System.currentTimeMillis().toString())
-        }
-
-        tvLastSpoken.text = textToRead
-    }
-
-    override fun onDestroy() {
-        tts?.stop()
-        tts?.shutdown()
-        super.onDestroy()
-    }
-}
