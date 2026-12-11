@@ -251,7 +251,8 @@ val cameraProviderFuture = ProcessCameraProvider.getInstance(this)
 cameraProviderFuture.addListener({
 val cameraProvider = cameraProviderFuture.get()
 val preview = Preview.Builder().build().also {
-it.setSurfaceProvider(findViewById<PreviewView>(R.id.viewFinder)).surfaceProvider)
+val viewFinder = findViewById<PreviewView>(R.id.viewFinder)
+it.setSurfaceProvider(viewFinder.surfaceProvider)
 }
 val imageAnalyzer = ImageAnalysis.Builder()
 .setBackpressureStrategy(ImageAnalysis.STRATEGY_KEEP_ONLY_LATEST)
