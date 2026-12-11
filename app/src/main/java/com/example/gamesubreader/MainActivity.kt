@@ -135,7 +135,8 @@ class MainActivity : AppCompatActivity(), TextToSpeech.OnInitListener {
 
                 if (!rusFile.exists() || rusFile.length() < 1000000L) {
                     runOnUiThread { tvLastSpoken.text = "Загрузка русского словаря (1 раз)..." }
-                    val urlStr = "https://" + "https://githubusercontent.com"
+val urlStr = "https://" + "raw.githubusercontent.com" + "/tesseract-ocr/tessdata_fast/main/rus.traineddata"
+
                     URL(urlStr).openStream().use { input ->
                         FileOutputStream(rusFile).use { output ->
                             input.copyTo(output)
