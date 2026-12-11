@@ -251,7 +251,7 @@ val cameraProviderFuture = ProcessCameraProvider.getInstance(this)
 cameraProviderFuture.addListener({
 val cameraProvider = cameraProviderFuture.get()
 val preview = Preview.Builder().build().also {
-it.setSurfaceProvider(findViewById(R.id.viewFinder).surfaceProvider)
+it.setSurfaceProvider(findViewById<PreviewView>(R.id.viewFinder)).surfaceProvider)
 }
 val imageAnalyzer = ImageAnalysis.Builder()
 .setBackpressureStrategy(ImageAnalysis.STRATEGY_KEEP_ONLY_LATEST)
@@ -270,8 +270,8 @@ val cropped = Bitmap.createBitmap(rotated, 0, cropY, rotated.width, cropH)
 val cleanBitmap = enhanceContrast(cropped)
 tessApi?.setImage(cleanBitmap)
 val raw = tessApi?.utF8Text ?: ""
-val cleanText = raw.replace(Regex("[^а-яА-ЯёЁ0-9\s.,!?:-]"), " ")
-.replace(Regex("\s+"), " ")
+val cleanText = raw.replace(Regex("[^а-яА-ЯёЁ0-9\\s.,!?:-]"), " ")
+.replace(Regex("\\s+"), " ")
 .trim()
 // Фильтр от «галлюцинаций»: должно быть минимум 2 нормальных русских слова (от 3 букв)
 val realWords = cleanText.split(" ").filter { it.length >= 3 && it.any { ch -> ch in 'а'..'я' || ch in 'А'..'Я' || ch == 'ё' || ch == 'Ё' } }
