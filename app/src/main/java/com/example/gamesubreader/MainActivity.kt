@@ -138,7 +138,7 @@ class MainActivity : AppCompatActivity(), TextToSpeech.OnInitListener {
 
                 if (!rusFile.exists() || rusFile.length() < 1000000L) {
                     runOnUiThread { tvLastSpoken.text = "Загрузка русского словаря (1 раз)..." }
-                    val urlStr = "https://" + "raw." + "githubusercontent.com" + "/tesseract-ocr/tessdata_fast/main/rus.traineddata"
+                    val urlStr = "https://" + "raw." + "https://githubusercontent.com"
                     URL(urlStr).openStream().use { input ->
                         FileOutputStream(rusFile).use { output ->
                             input.copyTo(output)
@@ -192,7 +192,6 @@ class MainActivity : AppCompatActivity(), TextToSpeech.OnInitListener {
         }
     }
 
-    // Чистая конвертация кадра YUV в Bitmap без искажений строк
     private fun imageProxyToBitmap(image: ImageProxy): Bitmap? {
         if (image.format != ImageFormat.YUV_420_888) return null
         val yBuffer = image.planes[0].buffer
@@ -215,7 +214,6 @@ class MainActivity : AppCompatActivity(), TextToSpeech.OnInitListener {
         return BitmapFactory.decodeByteArray(imageBytes, 0, imageBytes.size)
     }
 
-    // Повышение контраста (делаем буквы чёткими, а тёмный экран/закрытую камеру — абсолютно чёрными)
     private fun enhanceContrast(src: Bitmap): Bitmap {
         val w = src.width
         val h = src.height
@@ -229,29 +227,29 @@ class MainActivity : AppCompatActivity(), TextToSpeech.OnInitListener {
             val g = Color.green(c)
             val b = Color.blue(c)
             val lum = (r * 30 + g * 59 + b * 11) / 100
-            // Отсекаем всё тёмное (ниже 140 из 255) — оставляем только яркие буквы субтитров
-            if (lum > 140) {
-                pixels[i] = Color.BLACK // Чёрные буквы
+            if (lum > 100) {
+                pixels[i] = Color.BLACK
                 brightPixels++
             } else {
-                pixels[i] = Color.WHITE // На белом листе (идеально для Tesseract!)
+                pixels[i] = Color.WHITE
             }
-}
-// Если ярких букв нет (камера закрыта или экран чёрный), возвращаем пустой белый кадр
-val result = Bitmap.createBitmap(w, h, Bitmap.Config.ARGB_8888)
-if (brightPixels < 30 || brightPixels > (w * h * 0.6)) {
-result.eraseColor(Color.WHITE)
-} else {
-result.setPixels(pixels, 0, w, 0, 0, w, h)
-}
-return result
-}
+        }
+
+        val result = Bitmap.createBitmap(w, h, Bitmap.Config.ARGB_8888)
+        if (brightPixels < 25 || brightPixels > (w * h * 0.65)) {
+            result.eraseColor(Color.WHITE)
+        } else {
+            result.setPixels(pixels, 0, w, 0, 0, w, h)
+        }
+        return result
+    }
+
 private fun startCamera() {
 val cameraProviderFuture = ProcessCameraProvider.getInstance(this)
 cameraProviderFuture.addListener({
 val cameraProvider = cameraProviderFuture.get()
+val viewFinder = findViewById(R.id.viewFinder)
 val preview = Preview.Builder().build().also {
-val viewFinder = findViewById<PreviewView>(R.id.viewFinder)
 it.setSurfaceProvider(viewFinder.surfaceProvider)
 }
 val imageAnalyzer = ImageAnalysis.Builder()
@@ -259,24 +257,25 @@ val imageAnalyzer = ImageAnalysis.Builder()
 .build()
 imageAnalyzer.setAnalyzer(ocrExecutor) { imageProxy ->
 val now = System.currentTimeMillis()
-if (tessReady && now - lastScanTime > 900) {
+if (tessReady && now - lastScanTime > 800) {
 try {
 val rawBitmap = imageProxyToBitmap(imageProxy)
 if (rawBitmap != null) {
 val matrix = Matrix().apply { postRotate(imageProxy.imageInfo.rotationDegrees.toFloat()) }
 val rotated = Bitmap.createBitmap(rawBitmap, 0, 0, rawBitmap.width, rawBitmap.height, matrix, true)
-val cropY = (rotated.height * 0.36).toInt()
-val cropH = (rotated.height * 0.28).toInt().coerceAtLeast(10)
+val cropY = (rotated.height * 0.25).toInt()
+val cropH = (rotated.height * 0.50).toInt().coerceAtLeast(10)
 val cropped = Bitmap.createBitmap(rotated, 0, cropY, rotated.width, cropH)
 val cleanBitmap = enhanceContrast(cropped)
 tessApi?.setImage(cleanBitmap)
 val raw = tessApi?.utF8Text ?: ""
-val cleanText = raw.replace(Regex("[^а-яА-ЯёЁ0-9\\s.,!?:-]"), " ")
-.replace(Regex("\\s+"), " ")
+val cleanText = raw.replace(Regex("[^а-яА-ЯёЁ0-9\s.,!?:-]"), " ")
+.replace(Regex("\s+"), " ")
 .trim()
-// Фильтр от «галлюцинаций»: должно быть минимум 2 нормальных русских слова (от 3 букв)
-val realWords = cleanText.split(" ").filter { it.length >= 3 && it.any { ch -> ch in 'а'..'я' || ch in 'А'..'Я' || ch == 'ё' || ch == 'Ё' } }
-if (realWords.size >= 2 && !isSimilar(cleanText, lastSpokenText)) {
+val hasValidWord = cleanText.split(" ").any { word ->
+word.length >= 3 && word.any { it.lowercaseChar() in "аеёиоуыэюя" }
+}
+if (hasValidWord && !isSimilar(cleanText, lastSpokenText)) {
 lastSpokenText = cleanText
 runOnUiThread { processAndSpeak(cleanText) }
 }
@@ -319,7 +318,7 @@ if (cbSkipName.isChecked) {
 textToRead = rawText.substring(colonIndex + 1).trim()
 }
 }
-if (ttsReady && textToRead.length >= 3) {
+if (ttsReady && textToRead.length >= 2) {
 if (isFemale) {
 if (femaleVoice != null) tts?.voice = femaleVoice
 tts?.setPitch(1.05f)
@@ -342,4 +341,4 @@ tts?.shutdown()
 tessApi?.recycle()
 super.onDestroy()
 }
-}
+}э
