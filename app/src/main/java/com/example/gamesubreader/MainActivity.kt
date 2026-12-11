@@ -341,4 +341,4 @@ tts?.shutdown()
 tessApi?.recycle()
 super.onDestroy()
 }
-}э
+}
