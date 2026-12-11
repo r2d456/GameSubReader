@@ -35,7 +35,6 @@ class MainActivity : AppCompatActivity(), TextToSpeech.OnInitListener {
     private var femaleVoice: Voice? = null
     private var maleVoice: Voice? = null
     private var lastSpokenText = ""
-    private var pendingText = ""
     private var lastScanTime = 0L
     private var currentSpeechRate = 1.2f
 
@@ -102,7 +101,7 @@ class MainActivity : AppCompatActivity(), TextToSpeech.OnInitListener {
 
                 if (!rusFile.exists() || rusFile.length() < 1000000L) {
                     runOnUiThread { tvLastSpoken.text = "Загрузка русского словаря (1 раз)..." }
-                    val urlStr = "https://raw.githubusercontent.com/tesseract-ocr/tessdata_fast/main/rus.traineddata"
+                    val urlStr = "https://" + "https://githubusercontent.com"
                     URL(urlStr).openStream().use { input ->
                         FileOutputStream(rusFile).use { output ->
                             input.copyTo(output)
@@ -114,7 +113,7 @@ class MainActivity : AppCompatActivity(), TextToSpeech.OnInitListener {
                 if (api.init(filesDir.absolutePath, "rus")) {
                     tessApi = api
                     tessReady = true
-                    runOnUiThread { tvLastSpoken.text = "Готово! Наведите рамку на субтитры" }
+                    runOnUiThread { tvLastSpoken.text = "Словарь готов! Наведите рамку на текст" }
                 } else {
                     runOnUiThread { tvLastSpoken.text = "Ошибка запуска русского OCR" }
                 }
@@ -163,19 +162,20 @@ class MainActivity : AppCompatActivity(), TextToSpeech.OnInitListener {
             }
 
             val imageAnalyzer = ImageAnalysis.Builder()
+                .setOutputImageFormat(ImageAnalysis.OUTPUT_IMAGE_FORMAT_RGBA_8888)
                 .setBackpressureStrategy(ImageAnalysis.STRATEGY_KEEP_ONLY_LATEST)
                 .build()
 
             imageAnalyzer.setAnalyzer(ocrExecutor) { imageProxy ->
                 val now = System.currentTimeMillis()
-                if (tessReady && now - lastScanTime > 700) {
+                if (tessReady && now - lastScanTime > 900) {
                     try {
                         val fullBitmap = imageProxy.toBitmap()
                         val matrix = Matrix().apply { postRotate(imageProxy.imageInfo.rotationDegrees.toFloat()) }
                         val rotated = Bitmap.createBitmap(fullBitmap, 0, 0, fullBitmap.width, fullBitmap.height, matrix, true)
 
-                        val cropY = (rotated.height * 0.38).toInt()
-                        val cropH = (rotated.height * 0.24).toInt().coerceAtLeast(10)
+                        val cropY = (rotated.height * 0.35).toInt()
+                        val cropH = (rotated.height * 0.30).toInt().coerceAtLeast(10)
                         val cropped = Bitmap.createBitmap(rotated, 0, cropY, rotated.width, cropH)
 
                         tessApi?.setImage(cropped)
@@ -184,15 +184,13 @@ class MainActivity : AppCompatActivity(), TextToSpeech.OnInitListener {
                             .replace(Regex("\\s+"), " ")
                             .trim()
 
-                        if (cleanText.length >= 4) {
-                            if (cleanText == pendingText && cleanText != lastSpokenText) {
-                                lastSpokenText = cleanText
-                                runOnUiThread { processAndSpeak(cleanText) }
-                            } else {
-                                pendingText = cleanText
-                            }
+                        // Показываем на экране, что именно видит камера, если есть хотя бы 3 буквы
+                        if (cleanText.length >= 3 && !isSimilar(cleanText, lastSpokenText)) {
+                            lastSpokenText = cleanText
+                            runOnUiThread { processAndSpeak(cleanText) }
                         }
-                    } catch (_: Exception) {
+                    } catch (e: Exception) {
+                        runOnUiThread { tvLastSpoken.text = "Сбой кадра: ${e.message}" }
                     } finally {
                         lastScanTime = System.currentTimeMillis()
                         imageProxy.close()
@@ -207,49 +205,54 @@ class MainActivity : AppCompatActivity(), TextToSpeech.OnInitListener {
         }, ContextCompat.getMainExecutor(this))
     }
 
+    // Проверка, не является ли новая фраза той же самой с мелкой опечаткой в 1-2 буквах
+    private fun isSimilar(a: String, b: String): Boolean {
+        if (b.isEmpty()) return false
+        if (a == b) return true
+        val wordsA = a.lowercase().split(" ").filter { it.length > 2 }.toSet()
+        val wordsB = b.lowercase().split(" ").filter { it.length > 2 }.toSet()
+        if (wordsA.isEmpty() || wordsB.isEmpty()) return false
+        val common = wordsA.intersect(wordsB).size
+        return common.toFloat() / maxOf(wordsA.size, wordsB.size) >= 0.65f
+    }
+
     private fun processAndSpeak(rawText: String) {
         var textToRead = rawText
         var isFemale = true
-
-        val femaleList = etFemaleNames.text.toString().split(",").map { it.trim().lowercase() }.filter { it.isNotEmpty() }
-        val maleList = etMaleNames.text.toString().split(",").map { it.trim().lowercase() }.filter { it.isNotEmpty() }
-
-        val colonIndex = rawText.indexOf(":")
-        if (colonIndex in 1..25) {
-            val speaker = rawText.substring(0, colonIndex).trim().lowercase()
-            when {
-                maleList.any { speaker.contains(it) } -> isFemale = false
-                femaleList.any { speaker.contains(it) } -> isFemale = true
-            }
-            if (cbSkipName.isChecked) {
-                               textToRead = rawText.substring(colonIndex + 1).trim()
-            }
-        }
-
-        if (ttsReady && textToRead.length >= 3) {
-            if (isFemale) {
-                if (femaleVoice != null) tts?.voice = femaleVoice
-                tts?.setPitch(1.05f)
-            } else {
-                if (maleVoice != null && maleVoice != femaleVoice) {
-                    tts?.voice = maleVoice
-                    tts?.setPitch(1.0f)
-                } else {
-                    tts?.setPitch(0.75f)
-                }
-            }
-            tts?.setSpeechRate(currentSpeechRate)
-            tts?.speak(textToRead, TextToSpeech.QUEUE_ADD, null, System.currentTimeMillis().toString())
-        }
-
-        tvLastSpoken.text = textToRead
-    }
-
-    override fun onDestroy() {
-        tts?.stop()
-        tts?.shutdown()
-        tessApi?.recycle()
-        super.onDestroy()
-    }
+val femaleList = etFemaleNames.text.toString().split(",").map { it.trim().lowercase() }.filter { it.isNotEmpty() }
+val maleList = etMaleNames.text.toString().split(",").map { it.trim().lowercase() }.filter { it.isNotEmpty() }
+val colonIndex = rawText.indexOf(":")
+if (colonIndex in 1..25) {
+val speaker = rawText.substring(0, colonIndex).trim().lowercase()
+when {
+maleList.any { speaker.contains(it) } -> isFemale = false
+femaleList.any { speaker.contains(it) } -> isFemale = true
 }
- 
+if (cbSkipName.isChecked) {
+textToRead = rawText.substring(colonIndex + 1).trim()
+}
+}
+if (ttsReady && textToRead.length >= 3) {
+if (isFemale) {
+if (femaleVoice != null) tts?.voice = femaleVoice
+tts?.setPitch(1.05f)
+} else {
+if (maleVoice != null && maleVoice != femaleVoice) {
+tts?.voice = maleVoice
+tts?.setPitch(1.0f)
+} else {
+tts?.setPitch(0.75f)
+}
+}
+tts?.setSpeechRate(currentSpeechRate)
+tts?.speak(textToRead, TextToSpeech.QUEUE_ADD, null, System.currentTimeMillis().toString())
+}
+tvLastSpoken.text = "Вижу: $textToRead"
+}
+override fun onDestroy() {
+tts?.stop()
+tts?.shutdown()
+tessApi?.recycle()
+super.onDestroy()
+}
+}
