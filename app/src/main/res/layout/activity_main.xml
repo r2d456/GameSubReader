@@ -1,5 +1,5 @@
 <?xml version="1.0" encoding="utf-8"?>
-<FrameLayout xmlns:android="http://schemas.android.com/apk/res/android"
+<FrameLayout xmlns:android="http://android.com"
     android:layout_width="match_parent"
     android:layout_height="match_parent"
     android:keepScreenOn="true">
@@ -8,36 +8,55 @@
         android:id="@+id/viewFinder"
         android:layout_width="match_parent"
         android:layout_height="match_parent" />
+
+    <!-- Полупрозрачная рамка-прицел по центру -->
     <View
         android:layout_width="match_parent"
-        android:layout_height="140dp"
+        android:layout_height="130dp"
         android:layout_gravity="center"
-        android:layout_marginHorizontal="16dp"
-        android:background="#3300FF88" />
+        android:layout_marginHorizontal="20dp"
+        android:background="#2600FF88" />
 
+    <!-- Кнопка шестеренки в правом верхнем углу -->
+    <Button
+        android:id="@+id/btnSettings"
+        android:layout_width="52dp"
+        android:layout_height="52dp"
+        android:layout_gravity="top|end"
+        android:layout_margin="12dp"
+        android:background="#AA000000"
+        android:text="⚙️"
+        android:textColor="#FFFFFF"
+        android:textSize="22sp" />
+
+    <!-- Выдвижная панель настроек (изначально скрыта) -->
     <LinearLayout
+        android:id="@+id/panelSettings"
         android:layout_width="match_parent"
         android:layout_height="wrap_content"
-        android:background="#AA000000"
+        android:layout_marginTop="72dp"
+        android:layout_marginHorizontal="12dp"
+        android:background="#DD16213E"
         android:orientation="vertical"
-        android:padding="12dp">
+        android:padding="14dp"
+        android:visibility="gone">
 
         <EditText
             android:id="@+id/etFemaleNames"
             android:layout_width="match_parent"
             android:layout_height="wrap_content"
-            android:hint="Женские имена (через запятую): Элли, Тесс"
+            android:hint="Женские имена (через запятую)"
             android:textColor="#FFFFFF"
-            android:textColorHint="#CCCCCC"
+            android:textColorHint="#AAAAAA"
             android:textSize="14sp" />
 
         <EditText
             android:id="@+id/etMaleNames"
             android:layout_width="match_parent"
             android:layout_height="wrap_content"
-            android:hint="Мужские имена (через запятую): Джоэл, Томми"
+            android:hint="Мужские имена (через запятую)"
             android:textColor="#FFFFFF"
-            android:textColorHint="#CCCCCC"
+            android:textColorHint="#AAAAAA"
             android:textSize="14sp" />
 
         <CheckBox
@@ -48,12 +67,20 @@
             android:text="Не озвучивать имя перед фразой"
             android:textColor="#FFFFFF" />
 
+        <CheckBox
+            android:id="@+id/cbAutoRotate"
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"
+            android:checked="true"
+            android:text="Автоповорот экрана (горизонтально / вертикально)"
+            android:textColor="#00FF88" />
+
         <LinearLayout
             android:layout_width="match_parent"
             android:layout_height="wrap_content"
             android:gravity="center_vertical"
             android:orientation="horizontal"
-            android:paddingTop="4dp">
+            android:paddingTop="6dp">
 
             <TextView
                 android:id="@+id/tvSpeedLabel"
@@ -73,14 +100,15 @@
         </LinearLayout>
     </LinearLayout>
 
+    <!-- Строка статуса / распознанного текста внизу -->
     <TextView
         android:id="@+id/tvLastSpoken"
         android:layout_width="match_parent"
         android:layout_height="wrap_content"
         android:layout_gravity="bottom"
         android:background="#AA000000"
-        android:padding="12dp"
-        android:text="Наведите камеру на субтитры..."
+        android:padding="10dp"
+        android:text="Инициализация..."
         android:textColor="#00FF88"
-        android:textSize="16sp" />
+        android:textSize="15sp" />
 </FrameLayout>
