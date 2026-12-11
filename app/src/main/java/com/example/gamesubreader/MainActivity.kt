@@ -138,7 +138,7 @@ class MainActivity : AppCompatActivity(), TextToSpeech.OnInitListener {
 
                 if (!rusFile.exists() || rusFile.length() < 1000000L) {
                     runOnUiThread { tvLastSpoken.text = "Загрузка русского словаря (1 раз)..." }
-                    val urlStr = "https://" + "raw." + "https://githubusercontent.com"
+                    val urlStr = "https://" + "raw." + "githubusercontent.com" + "/tesseract-ocr/tessdata_fast/main/rus.traineddata"
                     URL(urlStr).openStream().use { input ->
                         FileOutputStream(rusFile).use { output ->
                             input.copyTo(output)
@@ -248,7 +248,7 @@ private fun startCamera() {
 val cameraProviderFuture = ProcessCameraProvider.getInstance(this)
 cameraProviderFuture.addListener({
 val cameraProvider = cameraProviderFuture.get()
-val viewFinder = findViewById(R.id.viewFinder)
+val viewFinder = findViewById<PreviewView>(R.id.viewFinder)
 val preview = Preview.Builder().build().also {
 it.setSurfaceProvider(viewFinder.surfaceProvider)
 }
@@ -269,8 +269,8 @@ val cropped = Bitmap.createBitmap(rotated, 0, cropY, rotated.width, cropH)
 val cleanBitmap = enhanceContrast(cropped)
 tessApi?.setImage(cleanBitmap)
 val raw = tessApi?.utF8Text ?: ""
-val cleanText = raw.replace(Regex("[^а-яА-ЯёЁ0-9\s.,!?:-]"), " ")
-.replace(Regex("\s+"), " ")
+val cleanText = raw.replace(Regex("[^а-яА-ЯёЁ0-9\\s.,!?:-]"), " ")
+.replace(Regex("\\s+"), " ")
 .trim()
 val hasValidWord = cleanText.split(" ").any { word ->
 word.length >= 3 && word.any { it.lowercaseChar() in "аеёиоуыэюя" }
