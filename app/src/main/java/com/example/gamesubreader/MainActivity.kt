@@ -5,7 +5,12 @@ import android.content.Context
 import android.content.pm.ActivityInfo
 import android.content.pm.PackageManager
 import android.graphics.Bitmap
+import android.graphics.BitmapFactory
+import android.graphics.Color
+import android.graphics.ImageFormat
 import android.graphics.Matrix
+import android.graphics.Rect
+import android.graphics.YuvImage
 import android.os.Bundle
 import android.speech.tts.TextToSpeech
 import android.speech.tts.Voice
@@ -23,6 +28,7 @@ import androidx.camera.view.PreviewView
 import androidx.core.app.ActivityCompat
 import androidx.core.content.ContextCompat
 import com.googlecode.tesseract.android.TessBaseAPI
+import java.io.ByteArrayOutputStream
 import java.io.File
 import java.io.FileOutputStream
 import java.net.URL
@@ -68,7 +74,6 @@ class MainActivity : AppCompatActivity(), TextToSpeech.OnInitListener {
         sbSpeechRate = findViewById(R.id.sbSpeechRate)
         tvLastSpoken = findViewById(R.id.tvLastSpoken)
 
-        // Загружаем сохранённые настройки
         val prefs = getSharedPreferences("SubReaderPrefs", Context.MODE_PRIVATE)
         etFemaleNames.setText(prefs.getString("female_names", ""))
         etMaleNames.setText(prefs.getString("male_names", ""))
@@ -83,12 +88,10 @@ class MainActivity : AppCompatActivity(), TextToSpeech.OnInitListener {
         currentSpeechRate = 0.5f + (savedProgress * 0.1f)
         tvSpeedLabel.text = String.format(Locale.US, "Скорость: %.1fx", currentSpeechRate)
 
-        // Открытие и закрытие меню настроек по нажатию на шестерёнку
         btnSettings.setOnClickListener {
             panelSettings.visibility = if (panelSettings.visibility == View.VISIBLE) View.GONE else View.VISIBLE
         }
 
-        // Переключатель автоповорота экрана
         cbAutoRotate.setOnCheckedChangeListener { _, isChecked ->
             applyOrientationSetting(isChecked)
         }
@@ -135,8 +138,7 @@ class MainActivity : AppCompatActivity(), TextToSpeech.OnInitListener {
 
                 if (!rusFile.exists() || rusFile.length() < 1000000L) {
                     runOnUiThread { tvLastSpoken.text = "Загрузка русского словаря (1 раз)..." }
-val urlStr = "https://" + "raw.githubusercontent.com" + "/tesseract-ocr/tessdata_fast/main/rus.traineddata"
-
+                    val urlStr = "https://" + "raw." + "githubusercontent.com" + "/tesseract-ocr/tessdata_fast/main/rus.traineddata"
                     URL(urlStr).openStream().use { input ->
                         FileOutputStream(rusFile).use { output ->
                             input.copyTo(output)
@@ -146,6 +148,7 @@ val urlStr = "https://" + "raw.githubusercontent.com" + "/tesseract-ocr/tessdata
 
                 val api = TessBaseAPI()
                 if (api.init(filesDir.absolutePath, "rus")) {
+                    api.pageSegMode = TessBaseAPI.PageSegMode.PSM_SINGLE_BLOCK
                     tessApi = api
                     tessReady = true
                     runOnUiThread { tvLastSpoken.text = "Готово! Наведите рамку на субтитры" }
@@ -189,43 +192,95 @@ val urlStr = "https://" + "raw.githubusercontent.com" + "/tesseract-ocr/tessdata
         }
     }
 
-    private fun startCamera() {
-        val cameraProviderFuture = ProcessCameraProvider.getInstance(this)
-        cameraProviderFuture.addListener({
-            val cameraProvider = cameraProviderFuture.get()
-            val preview = Preview.Builder().build().also {
-                it.setSurfaceProvider(findViewById<PreviewView>(R.id.viewFinder).surfaceProvider)
+    // Чистая конвертация кадра YUV в Bitmap без искажений строк
+    private fun imageProxyToBitmap(image: ImageProxy): Bitmap? {
+        if (image.format != ImageFormat.YUV_420_888) return null
+        val yBuffer = image.planes[0].buffer
+        val uBuffer = image.planes[1].buffer
+        val vBuffer = image.planes[2].buffer
+
+        val ySize = yBuffer.remaining()
+        val uSize = uBuffer.remaining()
+        val vSize = vBuffer.remaining()
+
+        val nv21 = ByteArray(ySize + uSize + vSize)
+        yBuffer.get(nv21, 0, ySize)
+        vBuffer.get(nv21, ySize, vSize)
+        uBuffer.get(nv21, ySize + vSize, uSize)
+
+        val yuvImage = YuvImage(nv21, ImageFormat.NV21, image.width, image.height, null)
+        val out = ByteArrayOutputStream()
+        yuvImage.compressToJpeg(Rect(0, 0, image.width, image.height), 90, out)
+        val imageBytes = out.toByteArray()
+        return BitmapFactory.decodeByteArray(imageBytes, 0, imageBytes.size)
+    }
+
+    // Повышение контраста (делаем буквы чёткими, а тёмный экран/закрытую камеру — абсолютно чёрными)
+    private fun enhanceContrast(src: Bitmap): Bitmap {
+        val w = src.width
+        val h = src.height
+        val pixels = IntArray(w * h)
+        src.getPixels(pixels, 0, w, 0, 0, w, h)
+
+        var brightPixels = 0
+        for (i in pixels.indices) {
+            val c = pixels[i]
+            val r = Color.red(c)
+            val g = Color.green(c)
+            val b = Color.blue(c)
+            val lum = (r * 30 + g * 59 + b * 11) / 100
+            // Отсекаем всё тёмное (ниже 140 из 255) — оставляем только яркие буквы субтитров
+            if (lum > 140) {
+                pixels[i] = Color.BLACK // Чёрные буквы
+                brightPixels++
+            } else {
+                pixels[i] = Color.WHITE // На белом листе (идеально для Tesseract!)
             }
-
-            val imageAnalyzer = ImageAnalysis.Builder()
-                .setOutputImageFormat(ImageAnalysis.OUTPUT_IMAGE_FORMAT_RGBA_8888)
-                .setBackpressureStrategy(ImageAnalysis.STRATEGY_KEEP_ONLY_LATEST)
-                .build()
-
-            imageAnalyzer.setAnalyzer(ocrExecutor) { imageProxy ->
-                val now = System.currentTimeMillis()
-                if (tessReady && now - lastScanTime > 900) {
-                    try {
-                        val fullBitmap = imageProxy.toBitmap()
-                        val matrix = Matrix().apply { postRotate(imageProxy.imageInfo.rotationDegrees.toFloat()) }
-                        val rotated = Bitmap.createBitmap(fullBitmap, 0, 0, fullBitmap.width, fullBitmap.height, matrix, true)
-
-                        val cropY = (rotated.height * 0.35).toInt()
-                        val cropH = (rotated.height * 0.30).toInt().coerceAtLeast(10)
-                        val cropped = Bitmap.createBitmap(rotated, 0, cropY, rotated.width, cropH)
-
-                        tessApi?.setImage(cropped)
-                        val raw = tessApi?.utF8Text ?: ""
-                        val cleanText = raw.replace(Regex("[^а-яА-ЯёЁ0-9\\s.,!?:-]"), " ")
-                            .replace(Regex("\\s+"), " ")
-                            .trim()
-
-                        if (cleanText.length >= 3 && !isSimilar(cleanText, lastSpokenText)) {
-                            lastSpokenText = cleanText
-                            runOnUiThread { processAndSpeak(cleanText) }
-                        }
-} catch (e: Exception) {
-runOnUiThread { tvLastSpoken.text = "Сбой кадра: ${e.message}" }
+}
+// Если ярких букв нет (камера закрыта или экран чёрный), возвращаем пустой белый кадр
+val result = Bitmap.createBitmap(w, h, Bitmap.Config.ARGB_8888)
+if (brightPixels < 30 || brightPixels > (w * h * 0.6)) {
+result.eraseColor(Color.WHITE)
+} else {
+result.setPixels(pixels, 0, w, 0, 0, w, h)
+}
+return result
+}
+private fun startCamera() {
+val cameraProviderFuture = ProcessCameraProvider.getInstance(this)
+cameraProviderFuture.addListener({
+val cameraProvider = cameraProviderFuture.get()
+val preview = Preview.Builder().build().also {
+it.setSurfaceProvider(findViewById(R.id.viewFinder).surfaceProvider)
+}
+val imageAnalyzer = ImageAnalysis.Builder()
+.setBackpressureStrategy(ImageAnalysis.STRATEGY_KEEP_ONLY_LATEST)
+.build()
+imageAnalyzer.setAnalyzer(ocrExecutor) { imageProxy ->
+val now = System.currentTimeMillis()
+if (tessReady && now - lastScanTime > 900) {
+try {
+val rawBitmap = imageProxyToBitmap(imageProxy)
+if (rawBitmap != null) {
+val matrix = Matrix().apply { postRotate(imageProxy.imageInfo.rotationDegrees.toFloat()) }
+val rotated = Bitmap.createBitmap(rawBitmap, 0, 0, rawBitmap.width, rawBitmap.height, matrix, true)
+val cropY = (rotated.height * 0.36).toInt()
+val cropH = (rotated.height * 0.28).toInt().coerceAtLeast(10)
+val cropped = Bitmap.createBitmap(rotated, 0, cropY, rotated.width, cropH)
+val cleanBitmap = enhanceContrast(cropped)
+tessApi?.setImage(cleanBitmap)
+val raw = tessApi?.utF8Text ?: ""
+val cleanText = raw.replace(Regex("[^а-яА-ЯёЁ0-9\s.,!?:-]"), " ")
+.replace(Regex("\s+"), " ")
+.trim()
+// Фильтр от «галлюцинаций»: должно быть минимум 2 нормальных русских слова (от 3 букв)
+val realWords = cleanText.split(" ").filter { it.length >= 3 && it.any { ch -> ch in 'а'..'я' || ch in 'А'..'Я' || ch == 'ё' || ch == 'Ё' } }
+if (realWords.size >= 2 && !isSimilar(cleanText, lastSpokenText)) {
+lastSpokenText = cleanText
+runOnUiThread { processAndSpeak(cleanText) }
+}
+}
+} catch (_: Exception) {
 } finally {
 lastScanTime = System.currentTimeMillis()
 imageProxy.close()
